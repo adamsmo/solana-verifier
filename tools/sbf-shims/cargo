@@ -1,0 +1,14 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "$#" -gt 0 ]; then
+    case "$1" in
+        +*)
+            toolchain="${1#+}"
+            shift
+            exec rustup run "$toolchain" cargo "$@"
+            ;;
+    esac
+fi
+
+exec "$(rustup which cargo)" "$@"

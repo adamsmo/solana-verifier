@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+set -eu
+
+if [ "${RUSTUP_TOOLCHAIN:-}" != "" ]; then
+    exec rustup run "$RUSTUP_TOOLCHAIN" rustc "$@"
+fi
+
+exec "$(rustup which rustc)" "$@"
