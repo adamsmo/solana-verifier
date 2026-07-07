@@ -54,7 +54,7 @@ fn assert_pairing_rejected(result: &mollusk_svm::result::InstructionResult) {
 }
 
 #[test]
-#[ignore = "requires `cargo build-sbf --features bpf-entrypoint` and tests/fixtures/solana_pairing_check.so"]
+#[ignore = "requires `cargo build-sbf --features sbf-entrypoint` and tests/fixtures/solana_pairing_check.so"]
 fn kzg_msm_pairing_rejects_random_proof_inside_svm() {
     let mut proof = Vec::new();
     let mut point = 1u64;

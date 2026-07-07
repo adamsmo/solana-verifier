@@ -8,8 +8,8 @@ license = "MIT OR Apache-2.0"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-default = ["bpf-entrypoint"]
-bpf-entrypoint = []
+default = ["sbf-entrypoint"]
+sbf-entrypoint = []
 
 [dependencies]
 pinocchio = "0.11"

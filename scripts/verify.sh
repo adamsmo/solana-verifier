@@ -11,15 +11,15 @@ SBF_SHIMS="$ROOT/tools/sbf-shims"
 cd "$ROOT"
 
 host() {
-  cargo check --features bpf-entrypoint
+  cargo check --features sbf-entrypoint
 }
 
 build_host() {
-  cargo build --release --features bpf-entrypoint
+  cargo build --release --features sbf-entrypoint
 }
 
 build_sbf() {
-  PATH="$SBF_SHIMS:$PATH" cargo build-sbf --features bpf-entrypoint
+  PATH="$SBF_SHIMS:$PATH" cargo build-sbf --features sbf-entrypoint
 }
 
 link_sbf_fixture() {
@@ -30,7 +30,7 @@ link_sbf_fixture() {
 svm() {
   build_sbf
   link_sbf_fixture
-  cargo test --features bpf-entrypoint --test svm_mollusk -- --ignored --nocapture
+  cargo test --features sbf-entrypoint --test svm_mollusk -- --ignored --nocapture
 }
 
 verify() {
