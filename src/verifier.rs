@@ -17,7 +17,7 @@ use crate::{
         scalar_sub, scalar_zero,
     },
     transcript::ProofTranscript,
-    types::{fr_const, Fr, G1},
+    types::{Fr, G1},
 };
 
 struct ParsedVerifierProof {
@@ -64,7 +64,7 @@ fn read_scalars(transcript: &mut ProofTranscript<'_>, len: usize) -> Result<Vec<
 //TODO preprocessing of proof data
 fn parse_verifier_proof(input: &TranscriptedVerifierInput) -> Result<ParsedVerifierProof, u32> {
     let mut transcript = ProofTranscript::construct(&input.proof, VERIFIER_TRANSCRIPT_REPR);
-    transcript.common_scalar(fr_const(3));
+    transcript.common_scalar(Fr::from(3));
     for public_input in input.public_inputs {
         transcript.common_scalar(public_input);
     }
@@ -523,4 +523,73 @@ pub(crate) fn verify_transcripted_kzg_msm_pairing(
         g1_1: neg_right,
         g2_1: VERIFIER_G2,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_transcripted_verifier_instruction;
+    use ark_bn254::G1Affine;
+    use ark_ec::{AffineRepr, CurveGroup};
+    use ark_ff::{BigInteger, PrimeField};
+
+    // Snapshot of the MSM result for the deterministic input below, captured
+    // before the scalar-field implementation switched to Montgomery form.
+    // Guards that arithmetic changes keep producing bit-identical results.
+    const SNAPSHOT_MSM_HEX: &str = "1835dfbe5f8ef738bfb130907df58081ec734a0e319f9fcb67c7fda637845f0f145970873b47651f40db1ea2264c2b6d76504a7526962de7e6635c6d83ea0bf0";
+
+    fn fq_be<F: PrimeField>(value: F) -> [u8; 32] {
+        let bytes = value.into_bigint().to_bytes_be();
+        let mut out = [0u8; 32];
+        out[32 - bytes.len()..].copy_from_slice(&bytes);
+        out
+    }
+
+    fn proof_point(n: u64) -> [u8; 64] {
+        let point = (G1Affine::generator().into_group() * ark_bn254::Fr::from(n)).into_affine();
+        let mut out = [0u8; 64];
+        out[..32].copy_from_slice(&fq_be(point.x));
+        out[32..].copy_from_slice(&fq_be(point.y));
+        out
+    }
+
+    fn scalar_be(n: u64) -> [u8; 32] {
+        let mut scalar = [0u8; 32];
+        scalar[24..].copy_from_slice(&n.to_be_bytes());
+        scalar
+    }
+
+    // Mirrors tests/svm_mollusk.rs so host (raw rust test not in SVM) snapshot value and SVM runs cover the same input.
+    fn instruction_data() -> alloc::vec::Vec<u8> {
+        let mut data = alloc::vec![crate::CHECK_KZG_MSM_PAIRING_TAG];
+        data.extend_from_slice(&scalar_be(2));
+        data.extend_from_slice(&scalar_be(3));
+        data.extend_from_slice(&scalar_be(4));
+        for point in 1..=16u64 {
+            data.extend_from_slice(&proof_point(point));
+        }
+        for scalar in 1..=40u64 {
+            data.extend_from_slice(&scalar_be(scalar));
+        }
+        data.extend_from_slice(&proof_point(17));
+        for scalar in 41..=43u64 {
+            data.extend_from_slice(&scalar_be(scalar));
+        }
+        data.extend_from_slice(&proof_point(18));
+        data
+    }
+
+    #[test]
+    fn kzg_msm_matches_snapshot() {
+        let data = instruction_data();
+        let input = parse_transcripted_verifier_instruction(&data).expect("parse instruction");
+        let proof = parse_verifier_proof(&input).expect("parse proof");
+        let msm = compute_transcripted_kzg_msm_from_proof(&input, &proof).expect("msm");
+
+        let mut hex = alloc::string::String::new();
+        for byte in msm.0 {
+            hex.push_str(&alloc::format!("{byte:02x}"));
+        }
+        assert_eq!(hex, SNAPSHOT_MSM_HEX);
+    }
 }

@@ -30,7 +30,15 @@ link_sbf_fixture() {
 svm() {
   build_sbf
   link_sbf_fixture
-  cargo test --features sbf-entrypoint --test svm_mollusk -- --ignored --nocapture
+  cargo test --features sbf-entrypoint --test svm_mollusk -- --ignored --nocapture --skip bench_
+}
+
+# CU benchmarks live behind the cu-bench feature and their own fixture build so
+# they never mix into the regular svm run.
+bench() {
+  PATH="$SBF_SHIMS:$PATH" cargo build-sbf --features sbf-entrypoint,cu-bench
+  link_sbf_fixture
+  cargo test --features sbf-entrypoint --test svm_mollusk bench_ -- --ignored --nocapture
 }
 
 verify() {
@@ -59,6 +67,9 @@ case "${1:-verify}" in
   svm)
     svm
     ;;
+  bench)
+    bench
+    ;;
   verify)
     verify
     ;;
@@ -67,9 +78,12 @@ case "${1:-verify}" in
     ;;
   *)
     cat >&2 <<'USAGE'
-Usage: ./scripts/verify.sh [host|build-host|build-sbf|link-sbf-fixture|svm|verify|clean-sbf-fixture]
+Usage: ./scripts/verify.sh [host|build-host|build-sbf|link-sbf-fixture|svm|bench|verify|clean-sbf-fixture]
 
 Default: verify
+
+bench: builds the fixture with the cu-bench feature and runs the CU benchmarks
+       (kept out of `svm`/`verify`; the next `svm` run restores the production fixture)
 USAGE
     exit 2
     ;;
