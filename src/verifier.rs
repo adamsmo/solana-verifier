@@ -186,6 +186,7 @@ fn compute_instance_eval(
 fn compute_h_eval(
     input: &TranscriptedVerifierInput,
     proof: &ParsedVerifierProof,
+    xn: Fr,
 ) -> Result<Fr, u32> {
     let a = &proof.advice_evals;
     let f = &proof.fixed_evals;
@@ -196,7 +197,6 @@ fn compute_h_eval(
         return Err(errors::MALFORMED_INPUT);
     }
 
-    let xn = compute_xn(proof.x, VERIFIER_N);
     let (active_rows, last_evaluation, evaluation_at_0) = compute_active_rows(proof, xn)?;
     let instance_eval = compute_instance_eval(input, proof, xn)?;
     let one = scalar_one();
@@ -218,19 +218,15 @@ fn compute_h_eval(
         scalar_mul(&pow5(a[3]), &f[12]),
     ]);
 
+    let gate_eq_2_and_3_shared_value = scalar_mul(
+        &scalar_mul(&a[7], &c),
+        &scalar_mul(&scalar_mul(&a[0], &a[2]), &scalar_mul(&a[1], &a[3])),
+    );
+
     let gate_eq2 = scalar_mul(
         &f[14],
         &scalar_sub(
-            &scalar_mul(
-                &a[8],
-                &scalar_add(
-                    &one,
-                    &scalar_mul(
-                        &scalar_mul(&a[7], &c),
-                        &scalar_mul(&scalar_mul(&a[0], &a[2]), &scalar_mul(&a[1], &a[3])),
-                    ),
-                ),
-            ),
+            &scalar_mul(&a[8], &scalar_add(&one, &gate_eq_2_and_3_shared_value)),
             &scalar_add(
                 &a[0],
                 &scalar_mul(
@@ -246,16 +242,7 @@ fn compute_h_eval(
     let gate_eq3 = scalar_mul(
         &f[14],
         &scalar_sub(
-            &scalar_mul(
-                &a[9],
-                &scalar_sub(
-                    &one,
-                    &scalar_mul(
-                        &scalar_mul(&a[7], &c),
-                        &scalar_mul(&scalar_mul(&a[0], &a[2]), &scalar_mul(&a[1], &a[3])),
-                    ),
-                ),
-            ),
+            &scalar_mul(&a[9], &scalar_sub(&one, &gate_eq_2_and_3_shared_value)),
             &scalar_add(
                 &a[1],
                 &scalar_mul(
@@ -268,32 +255,14 @@ fn compute_h_eval(
             ),
         ),
     );
-    let gate_eq4 = scalar_mul(
-        &scalar_mul(&f[15], &a[0]),
-        &scalar_sub(
-            &scalar_sub(&scalar_mul(&a[1], &a[1]), &scalar_mul(&a[0], &a[0])),
-            &scalar_add(
-                &one,
-                &scalar_mul(
-                    &scalar_mul(&c, &scalar_mul(&a[0], &a[0])),
-                    &scalar_mul(&a[1], &a[1]),
-                ),
-            ),
-        ),
+    let a0_squared = scalar_mul(&a[0], &a[0]);
+    let a1_squared = scalar_mul(&a[1], &a[1]);
+    let gate_eq_4_and_5_shared_value = scalar_sub(
+        &scalar_sub(&a1_squared, &a0_squared),
+        &scalar_add(&one, &scalar_mul(&scalar_mul(&c, &a0_squared), &a1_squared)),
     );
-    let gate_eq5 = scalar_mul(
-        &scalar_mul(&f[15], &a[1]),
-        &scalar_sub(
-            &scalar_sub(&scalar_mul(&a[1], &a[1]), &scalar_mul(&a[0], &a[0])),
-            &scalar_add(
-                &one,
-                &scalar_mul(
-                    &scalar_mul(&c, &scalar_mul(&a[0], &a[0])),
-                    &scalar_mul(&a[1], &a[1]),
-                ),
-            ),
-        ),
-    );
+    let gate_eq4 = scalar_mul(&scalar_mul(&f[15], &a[0]), &gate_eq_4_and_5_shared_value);
+    let gate_eq5 = scalar_mul(&scalar_mul(&f[15], &a[1]), &gate_eq_4_and_5_shared_value);
 
     let term_1 = scalar_mul(&evaluation_at_0, &scalar_sub(&one, &pa[0]));
     let term_2 = scalar_mul(
@@ -396,6 +365,7 @@ fn build_commitment_map(
     proof: &ParsedVerifierProof,
     vanishing_g: G1,
     vanishing_s: Fr,
+    x1_powers_len: usize,
 ) -> Result<Vec<Vec<CommitmentEvals>>, u32> {
     let a = &proof.advice_evals;
     let f = &proof.fixed_evals;
@@ -462,8 +432,7 @@ fn build_commitment_map(
         evals: alloc::vec![pa[0], pa[1], pa[2]],
     }];
 
-    let x1_len = powers(30, proof.x1).len();
-    if set2.len() != x1_len {
+    if set2.len() != x1_powers_len {
         return Err(errors::MALFORMED_INPUT);
     }
 
@@ -476,10 +445,11 @@ fn compute_transcripted_kzg_msm_from_proof(
     proof: &ParsedVerifierProof,
 ) -> Result<G1, u32> {
     let xn = compute_xn(proof.x, VERIFIER_N);
-    let h_eval = compute_h_eval(input, proof)?;
+    let h_eval = compute_h_eval(input, proof, xn)?;
     let vanishing_s = scalar_mul(&h_eval, &scalar_inverse(&scalar_sub(&xn, &scalar_one()))?);
     let vanishing_g = compute_vanishing_g(proof, xn)?;
-    let commitment_map = build_commitment_map(proof, vanishing_g, vanishing_s)?;
+    let x1_powers = powers(30, proof.x1);
+    let commitment_map = build_commitment_map(proof, vanishing_g, vanishing_s, x1_powers.len())?;
     let x_current = rotate_omega(VERIFIER_OMEGA, VERIFIER_OMEGA_INV, proof.x, 0);
     let x_next = rotate_omega(VERIFIER_OMEGA, VERIFIER_OMEGA_INV, proof.x, 1);
     let x_last = rotate_omega(
@@ -490,7 +460,7 @@ fn compute_transcripted_kzg_msm_from_proof(
     );
 
     let kzg_input = Box::new(KzgMsmPairingInput {
-        x1_powers: powers(30, proof.x1),
+        x1_powers,
         x2: proof.x2,
         x3: proof.x3,
         x4_powers: powers(4, proof.x4),
