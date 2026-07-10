@@ -23,7 +23,25 @@ pub const VERIFIER_BLINDING_FACTORS: usize = 5;
 // MontFp!("99") - produces a Fr value in Montgomery form:
 //   computes 99*R mod r at compile time and bakes those limbs in;
 pub const VERIFIER_TRANSCRIPT_REPR: Fr = MontFp!("99");
+// Only read by tests since the verifier switched to the baked-in powers
+// below, but it stays as the source of truth the table is proven against.
+#[cfg_attr(not(test), allow(dead_code))]
 pub const VERIFIER_SCALAR_DELTA: Fr = MontFp!("7");
+// delta^0 .. delta^7 for the permutation argument: base and exponent range are
+// both fixed by the circuit, so the powers are baked in instead of recomputed
+// per verify. Guarded by tests::delta_powers_table_matches_scalar_pow below,
+// which prints the correct MontFp! literals on mismatch — after changing
+// VERIFIER_SCALAR_DELTA, regenerate this table from that test's output.
+pub const VERIFIER_SCALAR_DELTA_POWERS: [Fr; 8] = [
+    MontFp!("1"),
+    MontFp!("7"),
+    MontFp!("49"),
+    MontFp!("343"),
+    MontFp!("2401"),
+    MontFp!("16807"),
+    MontFp!("117649"),
+    MontFp!("823543"),
+];
 pub const VERIFIER_GATE_CONSTANT: Fr = MontFp!("11");
 pub const VERIFIER_OMEGA: Fr = MontFp!("5");
 pub const VERIFIER_OMEGA_INV: Fr = MontFp!("9");
@@ -144,4 +162,26 @@ pub fn verifier_fixed_commitment(index: usize) -> G1 {
 
 pub fn verifier_permutation_commitment(index: usize) -> G1 {
     FIXED_MSM_G1_POINTS[(index + 7) % FIXED_MSM_G1_POINTS.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use ark_ff::PrimeField;
+
+    use super::*;
+    use crate::scalar::scalar_pow;
+
+    #[test]
+    fn delta_powers_table_matches_scalar_pow() {
+        for (exponent, table_entry) in VERIFIER_SCALAR_DELTA_POWERS.iter().enumerate() {
+            let computed_power = scalar_pow(&VERIFIER_SCALAR_DELTA, exponent);
+            assert_eq!(
+                *table_entry,
+                computed_power,
+                "VERIFIER_SCALAR_DELTA_POWERS[{exponent}] is stale; \
+                 replace it with MontFp!(\"{}\")",
+                computed_power.into_bigint()
+            );
+        }
+    }
 }

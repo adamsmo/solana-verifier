@@ -259,6 +259,10 @@ pub fn scalar_inverse(value: &Fr) -> Result<Fr, u32> {
     }
 }
 
+// Kept as the reference implementation for tests: production code uses the
+// baked-in VERIFIER_SCALAR_DELTA_POWERS table and incremental accumulation in
+// rotate_omegas, both proven against this function.
+#[cfg_attr(not(test), allow(dead_code))]
 pub fn scalar_pow(base: &Fr, exponent: usize) -> Fr {
     let mut acc = scalar_one();
     for _ in 0..exponent {
@@ -274,8 +278,12 @@ pub fn scalar_pow_u64(base: &Fr, mut exponent: u64) -> Fr {
         if exponent & 1 == 1 {
             acc = scalar_mul(&acc, &power);
         }
-        power = scalar_mul(&power, &power);
         exponent >>= 1;
+        // Only square when another bit remains; the old order paid one wasted
+        // squaring after the last bit was consumed.
+        if exponent > 0 {
+            power = scalar_mul(&power, &power);
+        }
     }
     acc
 }

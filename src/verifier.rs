@@ -4,7 +4,7 @@ use crate::{
     constants::{
         verifier_fixed_commitment, verifier_permutation_commitment, VERIFIER_BARYCENTRIC_WEIGHT,
         VERIFIER_BLINDING_FACTORS, VERIFIER_G2, VERIFIER_GATE_CONSTANT, VERIFIER_N, VERIFIER_OMEGA,
-        VERIFIER_OMEGA_INV, VERIFIER_SCALAR_DELTA, VERIFIER_S_G2, VERIFIER_TRANSCRIPT_REPR,
+        VERIFIER_OMEGA_INV, VERIFIER_SCALAR_DELTA_POWERS, VERIFIER_S_G2, VERIFIER_TRANSCRIPT_REPR,
     },
     curve::{g1_add, g1_mul},
     errors,
@@ -13,7 +13,7 @@ use crate::{
     parse::{CommitmentEvals, KzgMsmPairingInput, PairingInput, TranscriptedVerifierInput},
     poly::{inner_product, lagrange_polynomial_basis, powers, rotate_omega, rotate_omegas},
     scalar::{
-        scalar_add, scalar_inverse, scalar_mul, scalar_neg, scalar_one, scalar_pow, scalar_pow_u64,
+        scalar_add, scalar_inverse, scalar_mul, scalar_neg, scalar_one, scalar_pow_u64,
         scalar_sub, scalar_zero,
     },
     transcript::ProofTranscript,
@@ -308,8 +308,9 @@ fn compute_h_eval(
     let left_set1 = scalar_mul(&pa[1], &mul_all(&left_values[..5]));
     let left_set2 = scalar_mul(&pb[1], &mul_all(&left_values[5..]));
 
-    let mut right_values = Vec::with_capacity(8);
-    for i in 0..8 {
+    let beta_times_x = scalar_mul(&proof.beta, &proof.x);
+    let mut right_values = Vec::with_capacity(VERIFIER_SCALAR_DELTA_POWERS.len());
+    for (i, delta_power) in VERIFIER_SCALAR_DELTA_POWERS.iter().enumerate() {
         let value = if i == 5 {
             instance_eval
         } else if i == 6 {
@@ -319,8 +320,7 @@ fn compute_h_eval(
         } else {
             a[i]
         };
-        let delta_power = scalar_pow(&VERIFIER_SCALAR_DELTA, i);
-        let beta_x_delta = scalar_mul(&scalar_mul(&proof.beta, &proof.x), &delta_power);
+        let beta_x_delta = scalar_mul(&beta_times_x, delta_power);
         right_values.push(scalar_add(&scalar_add(&value, &beta_x_delta), &proof.gamma));
     }
     let right_set1 = scalar_mul(&pa[0], &mul_all(&right_values[..5]));
