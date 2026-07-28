@@ -20,6 +20,22 @@ use crate::{
     types::{Fr, G1},
 };
 
+/*
+  Verifier CU checkpoints:
+
+  Point    Title                                               Cumulative CU    Used CU
+  ━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━  ━━━━━━━━━━
+   1        Proof & Transcript Reconstruction Complete                104,656     104,656
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   2        Scalar Constraints & Vanishing Quotient Complete          395,454     290,798
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   3        Vanishing Commitment Folding Complete                     424,966      29,512
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   4        KZG MSM & Final G1 Negation Complete                      917,401     492,435
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   5        BN254 Pairing & Full Verification Complete                966,748      49,347
+*/
+
 struct ParsedVerifierProof {
     advice_commitments: Vec<G1>,
     permutations_committed_a: G1,
@@ -447,7 +463,17 @@ fn compute_transcripted_kzg_msm_from_proof(
     let xn = compute_xn(proof.x, VERIFIER_N);
     let h_eval = compute_h_eval(input, proof, xn)?;
     let vanishing_s = scalar_mul(&h_eval, &scalar_inverse(&scalar_sub(&xn, &scalar_one()))?);
+    // Checkpoint 2: Scalar Constraints & Vanishing Quotient Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
     let vanishing_g = compute_vanishing_g(proof, xn)?;
+    // Checkpoint 3: Vanishing Commitment Folding Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
     let x1_powers = powers(30, proof.x1);
     let commitment_map = build_commitment_map(proof, vanishing_g, vanishing_s, x1_powers.len())?;
     let x_current = rotate_omega(VERIFIER_OMEGA, VERIFIER_OMEGA_INV, proof.x, 0);
@@ -484,8 +510,20 @@ pub(crate) fn verify_transcripted_kzg_msm_pairing(
     input: &TranscriptedVerifierInput,
 ) -> Result<(), u32> {
     let proof = Box::new(parse_verifier_proof(input)?);
+    // Checkpoint 1: Proof & Transcript Reconstruction Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        // let title = b"Checkpoint 1: Proof & Transcript Reconstruction Complete";
+        // pinocchio::syscalls::sol_log_(title.as_ptr(), title.len() as u64);
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
     let right = compute_transcripted_kzg_msm_from_proof(input, &proof)?;
     let neg_right = g1_mul(&right, &scalar_neg(&scalar_one()))?;
+    // Checkpoint 4: KZG MSM & Final G1 Negation Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
 
     pairing_check(&PairingInput {
         g1_0: proof.pi_term,
