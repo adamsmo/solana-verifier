@@ -1,2 +1,10 @@
+.DS_Store
+
 target/
 tests/fixtures/
+
+docs-prv/
+
+.agents/
+.claude/
+.skills-lock.json

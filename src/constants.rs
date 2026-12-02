@@ -1,4 +1,15 @@
-use crate::types::{fr_const, Fr, G1, G2};
+use ark_ff::MontFp;
+
+use crate::types::{Fr, G1, G2};
+
+// Representation asymmetry, chosen for where the work happens:
+// - Fr is ark_bn254::Fr, which (like all ark prime fields) stores values in
+//   Montgomery form: the limbs hold a*R mod r with R = 2^256, not a itself.
+//   Scalars are what we compute with constantly, so they stay in that form.
+// - G1/G2 stay raw canonical big-endian bytes: we do no curve arithmetic
+//   in-program, points only get shuttled into the alt_bn128 syscalls (which
+//   expect canonical bytes). Ark curve types would just add Montgomery
+//   conversions on both sides of every syscall.
 
 pub const G1_GENERATOR: G1 = G1([
     0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 1,
@@ -7,12 +18,34 @@ pub const G1_GENERATOR: G1 = G1([
 
 pub const VERIFIER_N: u64 = 16_384;
 pub const VERIFIER_BLINDING_FACTORS: usize = 5;
-pub const VERIFIER_TRANSCRIPT_REPR: Fr = fr_const(99);
-pub const VERIFIER_SCALAR_DELTA: Fr = fr_const(7);
-pub const VERIFIER_GATE_CONSTANT: Fr = fr_const(11);
-pub const VERIFIER_OMEGA: Fr = fr_const(5);
-pub const VERIFIER_OMEGA_INV: Fr = fr_const(9);
-pub const VERIFIER_BARYCENTRIC_WEIGHT: Fr = fr_const(13);
+// Note: Now Fr is ark_bn254::Fr, which stores every value in Montgomery form: the limbs hold a·R mod r (with R = 2²⁵⁶), not a
+// Montgomery form is used by ark by default and ark_bn254 uses it for Fr
+// MontFp!("99") - produces a Fr value in Montgomery form:
+//   computes 99*R mod r at compile time and bakes those limbs in;
+pub const VERIFIER_TRANSCRIPT_REPR: Fr = MontFp!("99");
+// Only read by tests since the verifier switched to the baked-in powers
+// below, but it stays as the source of truth the table is proven against.
+#[cfg_attr(not(test), allow(dead_code))]
+pub const VERIFIER_SCALAR_DELTA: Fr = MontFp!("7");
+// delta^0 .. delta^7 for the permutation argument: base and exponent range are
+// both fixed by the circuit, so the powers are baked in instead of recomputed
+// per verify. Guarded by tests::delta_powers_table_matches_scalar_pow below,
+// which prints the correct MontFp! literals on mismatch — after changing
+// VERIFIER_SCALAR_DELTA, regenerate this table from that test's output.
+pub const VERIFIER_SCALAR_DELTA_POWERS: [Fr; 8] = [
+    MontFp!("1"),
+    MontFp!("7"),
+    MontFp!("49"),
+    MontFp!("343"),
+    MontFp!("2401"),
+    MontFp!("16807"),
+    MontFp!("117649"),
+    MontFp!("823543"),
+];
+pub const VERIFIER_GATE_CONSTANT: Fr = MontFp!("11");
+pub const VERIFIER_OMEGA: Fr = MontFp!("5");
+pub const VERIFIER_OMEGA_INV: Fr = MontFp!("9");
+pub const VERIFIER_BARYCENTRIC_WEIGHT: Fr = MontFp!("13");
 
 pub const VERIFIER_G2: G2 = G2([
     25, 142, 147, 147, 146, 13, 72, 58, 114, 96, 191, 183, 49, 251, 93, 37, 241, 170, 73, 51, 53,
@@ -129,4 +162,26 @@ pub fn verifier_fixed_commitment(index: usize) -> G1 {
 
 pub fn verifier_permutation_commitment(index: usize) -> G1 {
     FIXED_MSM_G1_POINTS[(index + 7) % FIXED_MSM_G1_POINTS.len()]
+}
+
+#[cfg(test)]
+mod tests {
+    use ark_ff::PrimeField;
+
+    use super::*;
+    use crate::scalar::scalar_pow;
+
+    #[test]
+    fn delta_powers_table_matches_scalar_pow() {
+        for (exponent, table_entry) in VERIFIER_SCALAR_DELTA_POWERS.iter().enumerate() {
+            let computed_power = scalar_pow(&VERIFIER_SCALAR_DELTA, exponent);
+            assert_eq!(
+                *table_entry,
+                computed_power,
+                "VERIFIER_SCALAR_DELTA_POWERS[{exponent}] is stale; \
+                 replace it with MontFp!(\"{}\")",
+                computed_power.into_bigint()
+            );
+        }
+    }
 }

@@ -16,6 +16,8 @@ mod types;
 mod verifier;
 
 const CHECK_KZG_MSM_PAIRING_TAG: u8 = 0x03;
+#[cfg(feature = "cu-bench")]
+const BENCH_SCALAR_MUL_TAG: u8 = 0x42;
 
-#[cfg(feature = "bpf-entrypoint")]
+#[cfg(feature = "sbf-entrypoint")]
 mod entrypoint;

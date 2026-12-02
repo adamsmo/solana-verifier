@@ -4,7 +4,7 @@ use crate::{
     constants::{
         verifier_fixed_commitment, verifier_permutation_commitment, VERIFIER_BARYCENTRIC_WEIGHT,
         VERIFIER_BLINDING_FACTORS, VERIFIER_G2, VERIFIER_GATE_CONSTANT, VERIFIER_N, VERIFIER_OMEGA,
-        VERIFIER_OMEGA_INV, VERIFIER_SCALAR_DELTA, VERIFIER_S_G2, VERIFIER_TRANSCRIPT_REPR,
+        VERIFIER_OMEGA_INV, VERIFIER_SCALAR_DELTA_POWERS, VERIFIER_S_G2, VERIFIER_TRANSCRIPT_REPR,
     },
     curve::{g1_add, g1_mul},
     errors,
@@ -13,12 +13,28 @@ use crate::{
     parse::{CommitmentEvals, KzgMsmPairingInput, PairingInput, TranscriptedVerifierInput},
     poly::{inner_product, lagrange_polynomial_basis, powers, rotate_omega, rotate_omegas},
     scalar::{
-        scalar_add, scalar_inverse, scalar_mul, scalar_neg, scalar_one, scalar_pow, scalar_pow_u64,
+        scalar_add, scalar_inverse, scalar_mul, scalar_neg, scalar_one, scalar_pow_u64,
         scalar_sub, scalar_zero,
     },
     transcript::ProofTranscript,
-    types::{fr_const, Fr, G1},
+    types::{Fr, G1},
 };
+
+/*
+  Verifier CU checkpoints:
+
+  Point    Title                                               Cumulative CU    Used CU
+  ━━━━━━━  ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━  ━━━━━━━━━━━━━━━  ━━━━━━━━━━
+   1        Proof & Transcript Reconstruction Complete                104,656     104,656
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   2        Scalar Constraints & Vanishing Quotient Complete          395,454     290,798
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   3        Vanishing Commitment Folding Complete                     424,966      29,512
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   4        KZG MSM & Final G1 Negation Complete                      917,401     492,435
+  ───────  ──────────────────────────────────────────────────  ───────────────  ──────────
+   5        BN254 Pairing & Full Verification Complete                966,748      49,347
+*/
 
 struct ParsedVerifierProof {
     advice_commitments: Vec<G1>,
@@ -64,7 +80,7 @@ fn read_scalars(transcript: &mut ProofTranscript<'_>, len: usize) -> Result<Vec<
 //TODO preprocessing of proof data
 fn parse_verifier_proof(input: &TranscriptedVerifierInput) -> Result<ParsedVerifierProof, u32> {
     let mut transcript = ProofTranscript::construct(&input.proof, VERIFIER_TRANSCRIPT_REPR);
-    transcript.common_scalar(fr_const(3));
+    transcript.common_scalar(Fr::from(3));
     for public_input in input.public_inputs {
         transcript.common_scalar(public_input);
     }
@@ -186,6 +202,7 @@ fn compute_instance_eval(
 fn compute_h_eval(
     input: &TranscriptedVerifierInput,
     proof: &ParsedVerifierProof,
+    xn: Fr,
 ) -> Result<Fr, u32> {
     let a = &proof.advice_evals;
     let f = &proof.fixed_evals;
@@ -196,7 +213,6 @@ fn compute_h_eval(
         return Err(errors::MALFORMED_INPUT);
     }
 
-    let xn = compute_xn(proof.x, VERIFIER_N);
     let (active_rows, last_evaluation, evaluation_at_0) = compute_active_rows(proof, xn)?;
     let instance_eval = compute_instance_eval(input, proof, xn)?;
     let one = scalar_one();
@@ -218,19 +234,15 @@ fn compute_h_eval(
         scalar_mul(&pow5(a[3]), &f[12]),
     ]);
 
+    let gate_eq_2_and_3_shared_value = scalar_mul(
+        &scalar_mul(&a[7], &c),
+        &scalar_mul(&scalar_mul(&a[0], &a[2]), &scalar_mul(&a[1], &a[3])),
+    );
+
     let gate_eq2 = scalar_mul(
         &f[14],
         &scalar_sub(
-            &scalar_mul(
-                &a[8],
-                &scalar_add(
-                    &one,
-                    &scalar_mul(
-                        &scalar_mul(&a[7], &c),
-                        &scalar_mul(&scalar_mul(&a[0], &a[2]), &scalar_mul(&a[1], &a[3])),
-                    ),
-                ),
-            ),
+            &scalar_mul(&a[8], &scalar_add(&one, &gate_eq_2_and_3_shared_value)),
             &scalar_add(
                 &a[0],
                 &scalar_mul(
@@ -246,16 +258,7 @@ fn compute_h_eval(
     let gate_eq3 = scalar_mul(
         &f[14],
         &scalar_sub(
-            &scalar_mul(
-                &a[9],
-                &scalar_sub(
-                    &one,
-                    &scalar_mul(
-                        &scalar_mul(&a[7], &c),
-                        &scalar_mul(&scalar_mul(&a[0], &a[2]), &scalar_mul(&a[1], &a[3])),
-                    ),
-                ),
-            ),
+            &scalar_mul(&a[9], &scalar_sub(&one, &gate_eq_2_and_3_shared_value)),
             &scalar_add(
                 &a[1],
                 &scalar_mul(
@@ -268,32 +271,14 @@ fn compute_h_eval(
             ),
         ),
     );
-    let gate_eq4 = scalar_mul(
-        &scalar_mul(&f[15], &a[0]),
-        &scalar_sub(
-            &scalar_sub(&scalar_mul(&a[1], &a[1]), &scalar_mul(&a[0], &a[0])),
-            &scalar_add(
-                &one,
-                &scalar_mul(
-                    &scalar_mul(&c, &scalar_mul(&a[0], &a[0])),
-                    &scalar_mul(&a[1], &a[1]),
-                ),
-            ),
-        ),
+    let a0_squared = scalar_mul(&a[0], &a[0]);
+    let a1_squared = scalar_mul(&a[1], &a[1]);
+    let gate_eq_4_and_5_shared_value = scalar_sub(
+        &scalar_sub(&a1_squared, &a0_squared),
+        &scalar_add(&one, &scalar_mul(&scalar_mul(&c, &a0_squared), &a1_squared)),
     );
-    let gate_eq5 = scalar_mul(
-        &scalar_mul(&f[15], &a[1]),
-        &scalar_sub(
-            &scalar_sub(&scalar_mul(&a[1], &a[1]), &scalar_mul(&a[0], &a[0])),
-            &scalar_add(
-                &one,
-                &scalar_mul(
-                    &scalar_mul(&c, &scalar_mul(&a[0], &a[0])),
-                    &scalar_mul(&a[1], &a[1]),
-                ),
-            ),
-        ),
-    );
+    let gate_eq4 = scalar_mul(&scalar_mul(&f[15], &a[0]), &gate_eq_4_and_5_shared_value);
+    let gate_eq5 = scalar_mul(&scalar_mul(&f[15], &a[1]), &gate_eq_4_and_5_shared_value);
 
     let term_1 = scalar_mul(&evaluation_at_0, &scalar_sub(&one, &pa[0]));
     let term_2 = scalar_mul(
@@ -339,8 +324,9 @@ fn compute_h_eval(
     let left_set1 = scalar_mul(&pa[1], &mul_all(&left_values[..5]));
     let left_set2 = scalar_mul(&pb[1], &mul_all(&left_values[5..]));
 
-    let mut right_values = Vec::with_capacity(8);
-    for i in 0..8 {
+    let beta_times_x = scalar_mul(&proof.beta, &proof.x);
+    let mut right_values = Vec::with_capacity(VERIFIER_SCALAR_DELTA_POWERS.len());
+    for (i, delta_power) in VERIFIER_SCALAR_DELTA_POWERS.iter().enumerate() {
         let value = if i == 5 {
             instance_eval
         } else if i == 6 {
@@ -350,8 +336,7 @@ fn compute_h_eval(
         } else {
             a[i]
         };
-        let delta_power = scalar_pow(&VERIFIER_SCALAR_DELTA, i);
-        let beta_x_delta = scalar_mul(&scalar_mul(&proof.beta, &proof.x), &delta_power);
+        let beta_x_delta = scalar_mul(&beta_times_x, delta_power);
         right_values.push(scalar_add(&scalar_add(&value, &beta_x_delta), &proof.gamma));
     }
     let right_set1 = scalar_mul(&pa[0], &mul_all(&right_values[..5]));
@@ -396,6 +381,7 @@ fn build_commitment_map(
     proof: &ParsedVerifierProof,
     vanishing_g: G1,
     vanishing_s: Fr,
+    x1_powers_len: usize,
 ) -> Result<Vec<Vec<CommitmentEvals>>, u32> {
     let a = &proof.advice_evals;
     let f = &proof.fixed_evals;
@@ -462,8 +448,7 @@ fn build_commitment_map(
         evals: alloc::vec![pa[0], pa[1], pa[2]],
     }];
 
-    let x1_len = powers(30, proof.x1).len();
-    if set2.len() != x1_len {
+    if set2.len() != x1_powers_len {
         return Err(errors::MALFORMED_INPUT);
     }
 
@@ -476,10 +461,21 @@ fn compute_transcripted_kzg_msm_from_proof(
     proof: &ParsedVerifierProof,
 ) -> Result<G1, u32> {
     let xn = compute_xn(proof.x, VERIFIER_N);
-    let h_eval = compute_h_eval(input, proof)?;
+    let h_eval = compute_h_eval(input, proof, xn)?;
     let vanishing_s = scalar_mul(&h_eval, &scalar_inverse(&scalar_sub(&xn, &scalar_one()))?);
+    // Checkpoint 2: Scalar Constraints & Vanishing Quotient Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
     let vanishing_g = compute_vanishing_g(proof, xn)?;
-    let commitment_map = build_commitment_map(proof, vanishing_g, vanishing_s)?;
+    // Checkpoint 3: Vanishing Commitment Folding Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
+    let x1_powers = powers(30, proof.x1);
+    let commitment_map = build_commitment_map(proof, vanishing_g, vanishing_s, x1_powers.len())?;
     let x_current = rotate_omega(VERIFIER_OMEGA, VERIFIER_OMEGA_INV, proof.x, 0);
     let x_next = rotate_omega(VERIFIER_OMEGA, VERIFIER_OMEGA_INV, proof.x, 1);
     let x_last = rotate_omega(
@@ -490,7 +486,7 @@ fn compute_transcripted_kzg_msm_from_proof(
     );
 
     let kzg_input = Box::new(KzgMsmPairingInput {
-        x1_powers: powers(30, proof.x1),
+        x1_powers,
         x2: proof.x2,
         x3: proof.x3,
         x4_powers: powers(4, proof.x4),
@@ -514,8 +510,20 @@ pub(crate) fn verify_transcripted_kzg_msm_pairing(
     input: &TranscriptedVerifierInput,
 ) -> Result<(), u32> {
     let proof = Box::new(parse_verifier_proof(input)?);
+    // Checkpoint 1: Proof & Transcript Reconstruction Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        // let title = b"Checkpoint 1: Proof & Transcript Reconstruction Complete";
+        // pinocchio::syscalls::sol_log_(title.as_ptr(), title.len() as u64);
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
     let right = compute_transcripted_kzg_msm_from_proof(input, &proof)?;
     let neg_right = g1_mul(&right, &scalar_neg(&scalar_one()))?;
+    // Checkpoint 4: KZG MSM & Final G1 Negation Complete
+    #[cfg(target_os = "solana")]
+    unsafe {
+        pinocchio::syscalls::sol_log_compute_units_();
+    }
 
     pairing_check(&PairingInput {
         g1_0: proof.pi_term,
@@ -523,4 +531,73 @@ pub(crate) fn verify_transcripted_kzg_msm_pairing(
         g1_1: neg_right,
         g2_1: VERIFIER_G2,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::parse::parse_transcripted_verifier_instruction;
+    use ark_bn254::G1Affine;
+    use ark_ec::{AffineRepr, CurveGroup};
+    use ark_ff::{BigInteger, PrimeField};
+
+    // Snapshot of the MSM result for the deterministic input below, captured
+    // before the scalar-field implementation switched to Montgomery form.
+    // Guards that arithmetic changes keep producing bit-identical results.
+    const SNAPSHOT_MSM_HEX: &str = "1835dfbe5f8ef738bfb130907df58081ec734a0e319f9fcb67c7fda637845f0f145970873b47651f40db1ea2264c2b6d76504a7526962de7e6635c6d83ea0bf0";
+
+    fn fq_be<F: PrimeField>(value: F) -> [u8; 32] {
+        let bytes = value.into_bigint().to_bytes_be();
+        let mut out = [0u8; 32];
+        out[32 - bytes.len()..].copy_from_slice(&bytes);
+        out
+    }
+
+    fn proof_point(n: u64) -> [u8; 64] {
+        let point = (G1Affine::generator().into_group() * ark_bn254::Fr::from(n)).into_affine();
+        let mut out = [0u8; 64];
+        out[..32].copy_from_slice(&fq_be(point.x));
+        out[32..].copy_from_slice(&fq_be(point.y));
+        out
+    }
+
+    fn scalar_be(n: u64) -> [u8; 32] {
+        let mut scalar = [0u8; 32];
+        scalar[24..].copy_from_slice(&n.to_be_bytes());
+        scalar
+    }
+
+    // Mirrors tests/svm_mollusk.rs so host (raw rust test not in SVM) snapshot value and SVM runs cover the same input.
+    fn instruction_data() -> alloc::vec::Vec<u8> {
+        let mut data = alloc::vec![crate::CHECK_KZG_MSM_PAIRING_TAG];
+        data.extend_from_slice(&scalar_be(2));
+        data.extend_from_slice(&scalar_be(3));
+        data.extend_from_slice(&scalar_be(4));
+        for point in 1..=16u64 {
+            data.extend_from_slice(&proof_point(point));
+        }
+        for scalar in 1..=40u64 {
+            data.extend_from_slice(&scalar_be(scalar));
+        }
+        data.extend_from_slice(&proof_point(17));
+        for scalar in 41..=43u64 {
+            data.extend_from_slice(&scalar_be(scalar));
+        }
+        data.extend_from_slice(&proof_point(18));
+        data
+    }
+
+    #[test]
+    fn kzg_msm_matches_snapshot() {
+        let data = instruction_data();
+        let input = parse_transcripted_verifier_instruction(&data).expect("parse instruction");
+        let proof = parse_verifier_proof(&input).expect("parse proof");
+        let msm = compute_transcripted_kzg_msm_from_proof(&input, &proof).expect("msm");
+
+        let mut hex = alloc::string::String::new();
+        for byte in msm.0 {
+            hex.push_str(&alloc::format!("{byte:02x}"));
+        }
+        assert_eq!(hex, SNAPSHOT_MSM_HEX);
+    }
 }

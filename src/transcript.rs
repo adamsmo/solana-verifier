@@ -2,7 +2,7 @@ use alloc::vec::Vec;
 
 use crate::{
     errors,
-    scalar::scalar_from_be_mod_order,
+    scalar::{scalar_from_be_mod_order, scalar_to_be_bytes},
     types::{Fr, FR_LEN, G1, G1_LEN},
 };
 
@@ -32,8 +32,9 @@ impl<'a> ProofTranscript<'a> {
 
     pub fn common_scalar(&mut self, scalar: Fr) {
         self.accumulated_for_hash.push(PREFIX_COMMON);
+        // need to use scalar_to_be_bytes as Fr in from arkworks lib where Montgomery form is used and we need to convert it to canonical form
         self.accumulated_for_hash
-            .extend_from_slice(&scalar.to_be_bytes());
+            .extend_from_slice(&scalar_to_be_bytes(&scalar));
     }
 
     pub fn read_scalar(&mut self) -> Result<Fr, u32> {

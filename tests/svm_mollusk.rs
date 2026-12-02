@@ -53,8 +53,42 @@ fn assert_pairing_rejected(result: &mollusk_svm::result::InstructionResult) {
     );
 }
 
+const BENCH_SCALAR_MUL_TAG: u8 = 0x42;
+const MALFORMED_INPUT: u32 = 0x100;
+
+fn run_scalar_mul_bench(n: u32) -> Option<u64> {
+    let mut data = vec![BENCH_SCALAR_MUL_TAG];
+    data.extend_from_slice(&n.to_le_bytes());
+    data.extend_from_slice(&[0xabu8; 32]);
+    let result = run_in_mollusk(data);
+    if result.raw_result == Err(InstructionError::Custom(MALFORMED_INPUT)) {
+        // Program was built without the cu-bench feature.
+        return None;
+    }
+    assert_eq!(result.raw_result, Ok(()));
+    Some(result.compute_units_consumed)
+}
+
 #[test]
-#[ignore = "requires `cargo build-sbf --features bpf-entrypoint` and tests/fixtures/solana_pairing_check.so"]
+// Skip this test in a plain cargo test run. That's deliberate — this test can't run on its own. 
+// It needs tests/fixtures/solana_pairing_check.so, the SBF binary, which only exists after a cargo build-sbf step.
+#[ignore = "run via `./scripts/verify.sh bench` (needs a binary *.so built with the cu-bench feature)"]
+fn bench_scalar_mul_cu_cost() {
+    let (low_n, high_n) = (1_000, 11_000);
+    let (Some(low), Some(high)) = (run_scalar_mul_bench(low_n), run_scalar_mul_bench(high_n))
+    else {
+        panic!("fixture built without the cu-bench feature; run `./scripts/verify.sh bench`");
+    };
+    println!(
+        "scalar_mul cost: {} CU/mul  ({low} CU @ n={low_n}, {high} CU @ n={high_n})",
+        (high - low) as f64 / (high_n - low_n) as f64
+    );
+}
+
+#[test]
+// Skip this test in a plain cargo test run. That's deliberate — this test can't run on its own. 
+// It needs tests/fixtures/solana_pairing_check.so, the SBF binary, which only exists after a cargo build-sbf step.
+#[ignore = "requires `cargo build-sbf --features sbf-entrypoint` and tests/fixtures/solana_pairing_check.so"]
 fn kzg_msm_pairing_rejects_random_proof_inside_svm() {
     let mut proof = Vec::new();
     let mut point = 1u64;
@@ -110,5 +144,9 @@ fn kzg_msm_pairing_rejects_random_proof_inside_svm() {
     data.extend_from_slice(&proof);
 
     let result = run_in_mollusk(data);
+    println!(
+        "compute_units_consumed: {}",
+        result.compute_units_consumed
+    );
     assert_pairing_rejected(&result);
 }

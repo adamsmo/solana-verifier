@@ -3,7 +3,7 @@ use alloc::{vec, vec::Vec};
 use crate::{
     errors,
     scalar::{
-        scalar_add, scalar_inverse, scalar_mul, scalar_one, scalar_pow, scalar_sub, scalar_sub_u64,
+        scalar_add, scalar_inverse, scalar_mul, scalar_one, scalar_sub, scalar_sub_u64,
         scalar_zero,
     },
     types::Fr,
@@ -32,13 +32,18 @@ pub fn powers(num: usize, base: Fr) -> Vec<Fr> {
 }
 
 pub fn rotate_omega(omega: Fr, omega_inv: Fr, value: Fr, rotation: i32) -> Fr {
-    if rotation < 0 {
-        let rotated = scalar_pow(&omega_inv, (-rotation) as usize);
-        scalar_mul(&rotated, &value)
+    // Multiply the value by the base |rotation| times instead of building the
+    // omega power first: same product, and rotation 0 costs no multiplication.
+    let (base, steps) = if rotation < 0 {
+        (omega_inv, (-rotation) as usize)
     } else {
-        let rotated = scalar_pow(&omega, rotation as usize);
-        scalar_mul(&rotated, &value)
+        (omega, rotation as usize)
+    };
+    let mut rotated_value = value;
+    for _ in 0..steps {
+        rotated_value = scalar_mul(&rotated_value, &base);
     }
+    rotated_value
 }
 
 pub fn rotate_omegas(omega: Fr, omega_inv: Fr, from: i32, to: i32) -> Vec<Fr> {
@@ -47,12 +52,45 @@ pub fn rotate_omegas(omega: Fr, omega_inv: Fr, from: i32, to: i32) -> Vec<Fr> {
     }
 
     let len = (to - from + 1) as usize;
-    let mut out = Vec::with_capacity(len);
-    let mut rotation = from;
-    while rotation <= to {
-        out.push(rotate_omega(omega, omega_inv, scalar_one(), rotation));
-        rotation += 1;
+    // Each power is one multiplication of its neighbour instead of a
+    // scalar_pow from scratch per entry (which made the range quadratic):
+    // negative rotations walk down from 0 multiplying by omega_inv, positive
+    // rotations walk up from 0 multiplying by omega. The rotation-0 entry, if
+    // in range, keeps the scalar_one() the vector is initialised with.
+    let mut out = vec![scalar_one(); len];
+
+    if from <= -1 {
+        let highest_stored_rotation = to.min(-1);
+        let mut omega_inv_power = omega_inv;
+        let mut rotation = -1;
+        loop {
+            if rotation <= highest_stored_rotation {
+                out[(rotation - from) as usize] = omega_inv_power;
+            }
+            if rotation == from {
+                break;
+            }
+            omega_inv_power = scalar_mul(&omega_inv_power, &omega_inv);
+            rotation -= 1;
+        }
     }
+
+    if to >= 1 {
+        let lowest_stored_rotation = from.max(1);
+        let mut omega_power = omega;
+        let mut rotation = 1;
+        loop {
+            if rotation >= lowest_stored_rotation {
+                out[(rotation - from) as usize] = omega_power;
+            }
+            if rotation == to {
+                break;
+            }
+            omega_power = scalar_mul(&omega_power, &omega);
+            rotation += 1;
+        }
+    }
+
     out
 }
 
